@@ -85,11 +85,13 @@ class Mailer implements MailerInterface
 
         try {
             $this->deliver($message);
-            $this->eventDispatcher->dispatch(new MailSent($this, $message, $this->clock->elapsed($startedAt)));
         } catch (Throwable $exception) {
             $this->eventDispatcher->dispatch(new MailFailed($this, $message, $exception, $this->clock->elapsed($startedAt)));
             throw $exception;
         }
+
+        // SMTP has accepted the message. Listener errors must not report a failed delivery.
+        $this->eventDispatcher->dispatch(new MailSent($this, $message, $this->clock->elapsed($startedAt)));
     }
 
     /**
@@ -106,7 +108,6 @@ class Mailer implements MailerInterface
     protected function deliver(MessageInterface $message): void
     {
         $payload = $this->serializer->serialize($message, true);
-        $payload = $this->serializer->dotStuff($payload);
 
         $delivery = $this->createDelivery($message, $payload);
         $connection = $this->poolManager->guard($this, $this->pool_timeout);

@@ -240,13 +240,12 @@ class MailerDeliveryTest extends TestCase
             ->messageId('mid@example.com')
             ->get();
 
-        $live = new Rfc822Serializer();
-        $rawMime = $live->serialize($message, true);
-        $expectedData = $live->dotStuff($rawMime);
+        $rawMime = "Subject: test\r\n\r\n.leading\r\n.\r\n..two";
+        $expectedData = "Subject: test\r\n\r\n..leading\r\n..\r\n...two";
 
-        $serializerStub = $this->createStub(Rfc822SerializerInterface::class);
-        $serializerStub->method('serialize')->willReturn($rawMime);
-        $serializerStub->method('dotStuff')->willReturn($expectedData);
+        $serializerStub = $this->createMock(Rfc822SerializerInterface::class);
+        $serializerStub->expects($this->once())->method('serialize')->willReturn($rawMime);
+        $serializerStub->expects($this->never())->method('dotStuff');
 
         try {
             $state = $this->makeMailer($port, '', '', $serializerStub);

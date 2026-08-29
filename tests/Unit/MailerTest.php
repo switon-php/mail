@@ -259,6 +259,34 @@ class MailerTest extends TestCase
         $this->assertSame('  Sender  ', $message->getFrom()->getName());
     }
 
+    public function testSentListenerFailurePropagatesWithoutReportingFailedDelivery(): void
+    {
+        $events = new class () extends SpyEventDispatcher {
+            public function dispatch(object $event): object
+            {
+                parent::dispatch($event);
+                if ($event instanceof MailSent) {
+                    throw new RuntimeException('sent listener failed');
+                }
+
+                return $event;
+            }
+        };
+        $connection = new SpyConnection();
+        $mailer = $this->makeMailer(['eventDispatcher' => $events], $connection)['mailer'];
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('sent listener failed');
+        try {
+            $mailer->send($mailer->compose()->to(new Address('to@example.com')));
+        } finally {
+            self::assertSame(1, $connection->sendCount);
+            self::assertCount(2, $events->events);
+            self::assertInstanceOf(MailSending::class, $events->events[0]);
+            self::assertInstanceOf(MailSent::class, $events->events[1]);
+        }
+    }
+
     public function testSendDispatchesFailedEventWhenDeliveryThrows(): void
     {
         $eventDispatcher = new SpyEventDispatcher();
