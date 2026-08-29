@@ -82,6 +82,13 @@ class MessageTest extends TestCase
         $this->assertNull($message->getReplyTo());
     }
 
+    public function testHeaderReplacementIgnoresNameCase(): void
+    {
+        $message = Message::compose()->header('X-Trace', 'first')->header('x-trace', 'second');
+
+        $this->assertSame(['X-Trace' => 'second'], $message->getHeaders());
+    }
+
     public function testHeaderWithSameNameOverridesPreviousValue(): void
     {
         $message = Message::compose()

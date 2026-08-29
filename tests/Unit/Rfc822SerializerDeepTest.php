@@ -141,7 +141,7 @@ class Rfc822SerializerDeepTest extends TestCase
     public function testLongCustomHeaderValueIsFolded(): void
     {
         $serializer = new Rfc822Serializer();
-        $long = str_repeat('L', 200);
+        $long = str_repeat('L', 65) . ' ' . str_repeat('M', 40);
         $msg = Message::compose()
             ->from(new Address('a@b.com'))
             ->to(new Address('c@d.com'))
@@ -151,7 +151,7 @@ class Rfc822SerializerDeepTest extends TestCase
             ->get();
 
         $raw = $serializer->serialize($msg, true);
-        $this->assertMatchesRegularExpression('/X-Long: L+\r\n /', $raw);
+        $this->assertStringContainsString('X-Long: ' . str_replace(' ', "\r\n ", $long), $raw);
     }
 
     public function testDotStuffLeavesNormalLinesUnchanged(): void

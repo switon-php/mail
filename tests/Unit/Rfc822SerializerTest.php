@@ -7,6 +7,7 @@ namespace Switon\Mail\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use Switon\Mail\Address;
 use Switon\Mail\Attachment;
+use Switon\Mail\Exception\InvalidMessageException;
 use Switon\Mail\Message;
 use Switon\Mail\Rfc822Serializer;
 
@@ -19,6 +20,89 @@ class Rfc822SerializerTest extends TestCase
             ->to(new Address('to@example.com'))
             ->subject('Hello')
             ->messageId('id@example.com');
+    }
+
+    public function testInvalidHeaderFieldsCannotIntroduceAnotherField(): void
+    {
+        $serializer = new Rfc822Serializer();
+        $extra = "\r\nX-Extra: value";
+        foreach ([
+            $this->baseMessage()->header('X: Invalid', 'value'),
+            $this->baseMessage()->header('X-Test', 'ok' . $extra),
+            $this->baseMessage()->messageId('id@example.com' . $extra),
+            $this->baseMessage()->replyTo(new Address('a@example.com' . $extra)),
+            $this->baseMessage()->from(new Address('')),
+            $this->baseMessage()->attach(new Attachment('a.txt', 'text/plain' . $extra, 'data')),
+        ] as $message) {
+            try {
+                $serializer->serialize($message, true);
+                self::fail('Expected an invalid message error.');
+            } catch (InvalidMessageException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testAddressWhitespaceIsExcludedFromHeadersAndGeneratedMessageId(): void
+    {
+        $message = Message::compose()
+            ->from(new Address(" from@example.com\t", 'Sender'))
+            ->to(new Address("\tto@example.com "))
+            ->text('Hello');
+
+        $raw = (new Rfc822Serializer())->serialize($message, true);
+
+        self::assertStringContainsString("From: \"Sender\" <from@example.com>\r\n", $raw);
+        self::assertStringContainsString("To: to@example.com\r\n", $raw);
+        self::assertMatchesRegularExpression('/Message-ID: <[a-f0-9]+@example\.com>/', $raw);
+    }
+
+    public function testLongRecipientListFoldsBetweenMailboxesWithoutLosingAnyAddress(): void
+    {
+        $message = $this->baseMessage();
+        $addresses = ['to@example.com'];
+        for ($index = 1; $index <= 60; $index++) {
+            $email = "recipient-$index@example.com";
+            $message->to(new Address($email));
+            $addresses[] = $email;
+        }
+
+        $raw = (new Rfc822Serializer())->serialize($message, true);
+        $headers = explode("\r\n\r\n", $raw, 2)[0];
+        self::assertLessThanOrEqual(998, max(array_map('strlen', explode("\r\n", $headers))));
+        self::assertStringContainsString('To: ' . implode(', ', $addresses), str_replace("\r\n ", ' ', $headers));
+    }
+
+    public function testMalformedUtf8CannotBeLabeledAsUtf8InAnEncodedWord(): void
+    {
+        $serializer = new Rfc822Serializer();
+        foreach ([
+            $this->baseMessage()->subject("truncated \xe4\xb8"),
+            $this->baseMessage()->from(new Address('mail@example.com', "invalid \xff")),
+        ] as $message) {
+            try {
+                $serializer->serialize($message, true);
+                self::fail('Malformed UTF-8 should fail before encoding.');
+            } catch (InvalidMessageException $e) {
+                self::assertStringContainsString('UTF-8', $e->getMessage());
+            }
+        }
+    }
+
+    public function testLongSubjectUsesIndependentlyDecodableUtf8Words(): void
+    {
+        $subject = str_repeat('订单📦', 18);
+        $raw = (new Rfc822Serializer())->serialize($this->baseMessage()->subject($subject), true);
+        preg_match_all('/=\?UTF-8\?B\?([^?]+)\?=/', $raw, $matches);
+        $decoded = '';
+        foreach ($matches[1] as $i => $content) {
+            self::assertLessThanOrEqual(75, strlen($matches[0][$i]));
+            $part = base64_decode($content, true);
+            self::assertIsString($part);
+            self::assertSame(1, preg_match('//u', $part));
+            $decoded .= $part;
+        }
+        self::assertSame($subject, $decoded);
     }
 
     public function testSerializeTextOnly(): void

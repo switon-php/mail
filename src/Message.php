@@ -6,10 +6,15 @@ namespace Switon\Mail;
 
 use Switon\Mail\Exception\InvalidMessageException;
 
+use function strcasecmp;
+
 /**
- * Outbound mail; assign properties / fluent methods, or start from {@see static::compose()}.
+ * Mutable message builder. Each recipient call appends, so compose a fresh message per delivery.
+ * {@see MailerInterface::compose()} supplies the configured sender. {@see static::compose()} starts empty.
  *
  * @see \Switon\Mail\MessageInterface
+ *
+ * @phpstan-consistent-constructor
  */
 class Message implements MessageInterface
 {
@@ -75,6 +80,7 @@ class Message implements MessageInterface
         return $this;
     }
 
+    /** Append envelope recipients whose addresses are omitted from the Bcc header on send. */
     public function bcc(AddressInterface ...$addresses): static
     {
         foreach ($addresses as $a) {
@@ -121,8 +127,15 @@ class Message implements MessageInterface
         return $this;
     }
 
+    /** Replace a custom field case-insensitively, keeping the first spelling. */
     public function header(string $name, string $value): static
     {
+        foreach ($this->headers as $key => $_) {
+            if (strcasecmp((string)$key, $name) === 0) {
+                $name = (string)$key;
+                break;
+            }
+        }
         $this->headers[$name] = $value;
 
         return $this;
@@ -135,6 +148,7 @@ class Message implements MessageInterface
         return $this;
     }
 
+    /** Return this same instance. A message can also be passed directly to send(). */
     public function get(): MessageInterface
     {
         return $this;

@@ -6,6 +6,7 @@ namespace Switon\Mail;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Switon\Mail\Exception\InvalidMessageException;
 
 use function array_merge;
 use function base64_encode;
@@ -13,14 +14,19 @@ use function bin2hex;
 use function chunk_split;
 use function explode;
 use function implode;
+use function min;
+use function ord;
 use function preg_match;
 use function random_bytes;
 use function rawurlencode;
 use function str_replace;
 use function strlen;
+use function strpbrk;
 use function strrpos;
+use function strtolower;
 use function substr;
 use function trim;
+use function wordwrap;
 
 /**
  * Builds an RFC 5322 message with MIME (multipart/alternative, multipart/mixed).
@@ -58,7 +64,7 @@ class Rfc822Serializer implements Rfc822SerializerInterface
         if ($messageId === null || $messageId === '') {
             $messageId = bin2hex(random_bytes(16)) . '@' . $domain;
         }
-        $messageIdHeader = '<' . trim($messageId, '<>') . '>';
+        $messageIdHeader = '<' . trim($this->singleLine($messageId), '<>') . '>';
 
         $lines = [];
         $lines[] = 'Date: ' . $date;
@@ -93,11 +99,14 @@ class Rfc822Serializer implements Rfc822SerializerInterface
         $lines[] = 'Subject: ' . $this->encodeSubject($message->getSubject());
 
         foreach ($message->getHeaders() as $name => $value) {
-            $key = strtolower($name);
+            if (!preg_match('/^[!-9;-~]+$/D', (string)$name)) {
+                InvalidMessageException::raise('Invalid mail header name.');
+            }
+            $key = strtolower((string)$name);
             if (isset(self::RESERVED_HEADERS[$key])) {
                 continue;
             }
-            $lines[] = $name . ': ' . $this->foldHeaderValue($value);
+            $lines[] = $name . ': ' . $this->foldHeaderValue($this->singleLine($value));
         }
 
         $text = $message->getTextBody();
@@ -129,7 +138,7 @@ class Rfc822Serializer implements Rfc822SerializerInterface
 
         foreach ($attachments as $att) {
             $chunks[] = '--' . $mixed;
-            $chunks[] = 'Content-Type: ' . $att->getMediaType();
+            $chunks[] = 'Content-Type: ' . $this->singleLine($att->getMediaType());
             $chunks[] = 'Content-Transfer-Encoding: base64';
             $chunks[] = 'Content-Disposition: attachment; ' . $this->filenameParam($att->getFilename());
             $chunks[] = '';
@@ -239,23 +248,56 @@ class Rfc822Serializer implements Rfc822SerializerInterface
             return $this->foldHeaderValue($subject);
         }
 
-        return '=?UTF-8?B?' . base64_encode($subject) . '?=';
+        return $this->encodedWords($subject);
     }
 
-    /** Folds a long header value onto continuation lines. */
+    /** Rejects header values that would break the single-line field syntax. */
+    protected function singleLine(string $value): string
+    {
+        if (strpbrk($value, "\r\n\0") !== false) {
+            InvalidMessageException::raise('Mail header fields cannot contain line breaks or NUL bytes.');
+        }
+
+        return $value;
+    }
+
+    /** Encodes a UTF-8 header value as independently decodable RFC 2047 words. */
+    protected function encodedWords(string $value): string
+    {
+        if (preg_match('//u', $value) !== 1) {
+            InvalidMessageException::raise('Invalid UTF-8 in mail header.');
+        }
+
+        // 42 bytes leave room for the encoding markers and the Subject prefix.
+        $words = [];
+        for ($offset = 0, $length = strlen($value); $offset < $length; $offset = $end) {
+            $end = min($offset + 42, $length);
+            while ($end < $length && $end > $offset && (ord($value[$end]) & 0xc0) === 0x80) {
+                $end--;
+            }
+            $words[] = '=?UTF-8?B?' . base64_encode(substr($value, $offset, $end - $offset)) . '?=';
+        }
+
+        return implode("\r\n ", $words);
+    }
+
+    /** Fold at existing spaces so unfolding preserves identifiers and URLs. */
     protected function foldHeaderValue(string $value): string
     {
         if (strlen($value) <= 78) {
             return $value;
         }
 
-        return rtrim(chunk_split($value, 78, "\r\n "));
+        return wordwrap($value, 78, "\r\n ");
     }
 
     /** Formats one mailbox for RFC 5322 headers, encoding the display name when required. */
     protected function formatAddress(AddressInterface $address): string
     {
-        $email = $address->getEmail();
+        $email = trim($this->singleLine($address->getEmail()), " \t");
+        if ($email === '') {
+            InvalidMessageException::raise('Mail address cannot be empty.');
+        }
         $name = $address->getName();
         if ($name === null || $name === '') {
             return $email;
@@ -266,7 +308,7 @@ class Rfc822Serializer implements Rfc822SerializerInterface
             return '"' . $q . '" <' . $email . '>';
         }
 
-        return '=?UTF-8?B?' . base64_encode($name) . '?= <' . $email . '>';
+        return $this->encodedWords($name) . ' <' . $email . '>';
     }
 
     /**
@@ -284,12 +326,16 @@ class Rfc822Serializer implements Rfc822SerializerInterface
             $parts[] = $this->formatAddress($a);
         }
 
-        return implode(', ', $parts);
+        // Keep short lists together. Fold longer ones only between complete mailboxes.
+        $line = implode(', ', $parts);
+
+        return strlen($line) <= 73 ? $line : implode(",\r\n ", $parts);
     }
 
     /** Derives the Message-ID domain from the sender address, falling back to localhost when unavailable. */
     protected function domainFromEmail(string $email): string
     {
+        $email = trim($this->singleLine($email), " \t");
         $at = strrpos($email, '@');
         if ($at === false) {
             return 'localhost';

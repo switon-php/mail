@@ -104,10 +104,10 @@ class Rfc822SerializerProbeTest extends TestCase
     public function testEncodeSubjectAsciiFoldsWhenLong(): void
     {
         $p = new Rfc822SerializerProbe();
-        $long = str_repeat('M', 200);
+        $long = str_repeat('Order received ', 15) . 'today';
         $encoded = $p->probeEncodeSubject($long);
         $this->assertStringContainsString("\r\n ", $encoded);
-        $this->assertSame($long, str_replace(["\r\n ", "\r", "\n", ' '], '', $encoded));
+        $this->assertSame($long, str_replace("\r\n", '', $encoded));
     }
 
     public function testEncodeSubjectUtf8UsesBase64Word(): void
@@ -126,12 +126,11 @@ class Rfc822SerializerProbeTest extends TestCase
         $this->assertSame($v, $p->probeFoldHeaderValue($v));
     }
 
-    public function testFoldHeaderValueWrapsAt78(): void
+    public function testFoldHeaderValueKeepsLongIdentifiersIntact(): void
     {
         $p = new Rfc822SerializerProbe();
         $v = str_repeat('z', 160);
         $folded = $p->probeFoldHeaderValue($v);
-        $this->assertStringContainsString("\r\n ", $folded);
-        $this->assertSame($v, preg_replace('/\s+/', '', $folded));
+        $this->assertSame($v, $folded);
     }
 }
