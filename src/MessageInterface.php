@@ -13,7 +13,7 @@ namespace Switon\Mail;
  *
  * Road-signs:
  * - sender / recipients: AddressInterface
- * - file attachments: AttachmentInterface
+ * - email attachments: AttachmentInterface
  * - SMTP delivery: MailerInterface::send()
  * - message encoding: Rfc822SerializerInterface
  *

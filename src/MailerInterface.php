@@ -7,7 +7,7 @@ namespace Switon\Mail;
 use Switon\Core\Attribute\AiEntry;
 
 /**
- * Application entrypoint for sending outbound mail.
+ * Send email via compose() and send() using the configured SMTP transport.
  *
  * Guidance: Compose with the configured sender via `compose()` and keep SMTP details inside the mailer.
  * `send()` is synchronous. Background delivery requires a separate job in the application.
