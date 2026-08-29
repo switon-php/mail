@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Switon\Mail;
 
 /**
- * Binary attachment for MIME multipart messages.
+ * Supply raw bytes as content. The serializer applies Base64 when building the MIME message.
  *
  * @see \Switon\Mail\AttachmentInterface
  */

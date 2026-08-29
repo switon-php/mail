@@ -1,17 +1,17 @@
 # Mail Package {#mail-package}
-`switon/mail` keeps outbound mail behind one application boundary: build a message, hand it to a mailer, and let SMTP and connection reuse stay inside the package. Choose it when application code should send mail without touching SMTP commands or pooled connections directly. Templating, retry, and queueing stay outside.
+
+`Switon\Mail\MailerInterface` submits one message synchronously. A successful SMTP submission
+means the relay accepted the message. Final delivery to the inbox happens later.
 
 **Key features:**
 
-- **One send boundary:** inject `Switon\Mail\MailerInterface` and keep SMTP details out of application code.
-- **Fluent message model:** `Switon\Mail\Message` covers sender, recipients, bodies, attachments, headers, and Message-ID.
-- **SMTP-ready output:** `Switon\Mail\Rfc822SerializerInterface` builds RFC 5322 and MIME payloads and applies dot-stuffing.
-- **Observable delivery:** the send path emits events for start, success, and failure.
-- **Pooled transport:** the default `Switon\Mail\Mailer` reuses `Switon\Mail\ConnectionInterface` instances through `Switon\Pooling\PoolManagerInterface`.
+- `compose()` starts a fresh message with the configured sender.
+- One message can contain both text and HTML, plus binary attachments.
+- The mailer combines recipients for SMTP and keeps blind copies out of the visible headers.
 
 ## Installation {#installation}
 
-**Requirements:** PHP 8.3+, `ext-curl`, `switon/core`, `switon/event`, `switon/pool`, `psr/event-dispatcher`
+Requires PHP 8.3+ and `ext-curl` with SMTP support.
 
 ```bash
 composer require switon/mail
@@ -19,10 +19,10 @@ composer require switon/mail
 
 ## Quick Start {#quick-start}
 
-Bind `Switon\Mail\MailerInterface`, inject it, and send one message.
+Configure `switon.yml` with your relay's host and sender. This example assumes a relay that
+accepts STARTTLS without SMTP authentication. Supply both credentials when the relay requires login.
 
 ```yaml
-# switon.yml
 Switon\Mail\MailerInterface:
   class: Switon\Mail\Mailer
   host: smtp.example.com
@@ -30,98 +30,101 @@ Switon\Mail\MailerInterface:
   encryption: starttls
   username: ''
   password: ''
-  from: no-reply@example.com
-  from_name: Switon
-  timeout: 10
-  pool_size: 1
-  pool_timeout: 1
+  from: receipts@example.com
+  from_name: Receipts
 ```
+
+Inject `Switon\Mail\MailerInterface` as `$mailer`. The message returned by `compose()` can go straight to `send()`.
 
 ```php
-namespace App\Service;
-
-use Switon\Core\Attribute\Autowired;
 use Switon\Mail\Address;
-use Switon\Mail\MailerInterface;
 
-class NotifyService
-{
-    #[Autowired] protected MailerInterface $mailer;
+$message = $mailer->compose()
+    ->to(new Address('ada@example.com', 'Ada'))
+    ->subject('Order 42 shipped')
+    ->text('Your order is on its way.');
 
-    public function sendWelcome(string $email): void
-    {
-        $message = $this->mailer->compose()
-            ->to(new Address($email))
-            ->subject('Welcome')
-            ->text('Thanks for signing up.');
-
-        $this->mailer->send($message);
-    }
-}
+$mailer->send($message);
 ```
-
-`MailerInterface::compose()` pre-fills the configured sender. Use `Switon\Mail\Message::compose()` directly when one message needs a different sender.
 
 ## Core Concepts {#core-concepts}
 
-### Send Boundary {#send-boundary}
+### Which sender will recipients see? {#send-boundary}
 
-`MailerInterface` is the application boundary for sending mail. Application services depend on this interface and stay away from SMTP commands and pooled connections.
+`$mailer->compose()` fills in `from` and `from_name`. Calling `from()` replaces the sender in
+both the visible message and the SMTP envelope. Use `replyTo()` to direct replies elsewhere
+while keeping the sender. `Switon\Mail\Message::compose()` starts empty and requires an explicit `from()`.
 
-### Message Model {#message-model}
+### How do I send a report to a private list? {#message-model}
 
-`Switon\Mail\Message` is the outbound mail builder.
+Pass multiple addresses to `bcc()`. With no `To` or `Cc`, the mailer writes `To: undisclosed-recipients:;`.
+The mailer trims surrounding spaces and tabs from mailbox addresses. It submits each distinct address once, comparing addresses case-insensitively.
+An address also listed in `To` or `Cc` remains visible.
 
-- `from()` is required before send
-- `to()`, `cc()`, and `bcc()` append recipients
-- at least one recipient across `to`/`cc`/`bcc` is required; subject and body are optional
-- `text()` and `html()` can be used together (the serializer builds `multipart/alternative`)
-- `attach()` adds MIME attachments and turns the message into `multipart/mixed`
-- `replyTo()`, `header()`, and `messageId()` are optional
-- reserved SMTP header names such as `From`, `To`, `Subject`, and `MIME-Version` are skipped during serialization
-- `Bcc` recipients stay in the SMTP envelope and stay out of DATA headers
+```php
+use Switon\Mail\Address;
+use Switon\Mail\Attachment;
 
-### Send Path And Events {#events}
+$report = $mailer->compose()
+    ->bcc(new Address('ada@example.com'), new Address('sam@example.com'))
+    ->replyTo(new Address('support@example.com'))
+    ->subject('Weekly totals')
+    ->text('See the attached CSV.')
+    ->html('<p>See the attached <strong>CSV</strong>.</p>')
+    ->attach(new Attachment('totals.csv', 'text/csv', "day,total\nMon,42\n"));
 
-`Switon\Mail\Mailer::send()` validates recipients, builds the RFC 5322 payload, borrows a `Switon\Mail\ConnectionInterface` from the pool, and delivers. The send path emits three events:
+$mailer->send($report);
+```
 
-- `Switon\Mail\Event\MailSending` — before delivery starts
-- `Switon\Mail\Event\MailSent` — on successful delivery
-- `Switon\Mail\Event\MailFailed` — on failure, before the original exception is rethrown
+Pass raw bytes as the third argument to `Attachment`. The serializer builds the complete message in
+memory, including Base64 attachments. Supply UTF-8 for the subject and display names. Text and HTML become two alternatives within the same message.
 
-### Failures {#failures}
+`to()`, `cc()`, `bcc()` and `attach()` append to the same mutable object. Start a new message
+for each independent send, especially inside loops. Subject and body are optional.
 
-- `Switon\Mail\Exception\InvalidMessageException` is the umbrella for message-structure problems.
-- `Switon\Mail\Exception\DeliveryException` is the umbrella for delivery-time failures; leaf cases include `ConfigurationException`, `ConnectionException`, `TlsException`, `AuthException`, and `ProtocolException`.
+### When do events fire? {#events}
+
+The default mailer checks for at least one recipient before dispatching any event.
+Events live in `Switon\Mail\Event`.
+
+| Event | When it fires |
+| --- | --- |
+| `MailSending` | Before serialization and pool acquisition |
+| `MailFailed` | When preparing or submitting the message throws |
+| `MailSent` | After the SMTP submission succeeds |
+
+A `MailSending` listener can interrupt the send. A `MailSent` listener can throw after acceptance.
+Neither listener failure triggers `MailFailed`. The two result events expose `elapsed` in seconds.
+`MailFailed::$exception` holds the original failure.
+
+### Which failures should I catch? {#failures}
+
+Within `Switon\Mail\Exception`, catch `InvalidMessageException` for missing addresses or invalid
+header fields. Catch `DeliveryException` for SMTP errors. Its subclasses distinguish configuration,
+connection, TLS, authentication and protocol failures. `MailException` covers both groups.
+Pool and listener exceptions can propagate separately.
 
 ## Configuration {#configuration}
 
-Most applications only need to set:
-
-- `host` and `port` — SMTP endpoint
-- `encryption` — `none`, `starttls`, or `ssl`
-- `from` — default sender used by `MailerInterface::compose()`
-- `pool_size` — number of pooled connections kept for this mailer
-
-Common pairings: `587/starttls`, `465/ssl`, or `none` for a trusted relay.
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `host`, `from` | Supply both | SMTP host and sender address |
+| `from_name` | `null` | Optional sender display name |
+| `username`, `password` | Supply both | Use empty strings for a relay without AUTH |
+| `port`, `encryption` | `587`, `starttls` | Upgrade with STARTTLS. Use `465` and `ssl` for implicit TLS, or `none` for plaintext |
+| `timeout` | `10.0` | Seconds allowed for the SMTP transfer, including connection setup |
+| `pool_size` | `1` | Maximum pooled connections for this mailer |
+| `pool_timeout` | `1.0` | Seconds to wait for a pooled connection before submission |
 
 ### Option Discovery {#option-discovery}
+
+Run this in the application to inspect the available settings.
 
 ```bash
 bash bin/console config:options 'Switon\Mail\MailerInterface'
 ```
 
-## Keep in Mind {#keep-in-mind}
-
-- `MailerInterface::compose()` only fills the sender; recipients are still your job.
-- `Bcc` stays hidden in normal send output.
-- `pool_size` is the first knob to turn when bursts make the pool feel tight.
-- Keep `from` non-empty if you expect `compose()` to work out of the box.
-
 ## Next {#next}
 
-- **To read short answers:** [FAQ](faq.md#mail-faq)
-- **To understand the trade-offs:** [Design Rationale](design.md#design-rationale)
-- **To tune connection reuse:** [Pool Package](https://github.com/switon-php/pool/blob/main/docs/README.md)
-- **To make mail asynchronous or retryable:** [Queue Package](https://github.com/switon-php/queue/blob/main/docs/README.md)
-- **To feed delivery lifecycle into logs or side effects:** [Event Package](https://github.com/switon-php/event/blob/main/docs/README.md)
+- [Design rationale](design.md#design-rationale) explains the envelope, MIME and pool.
+- [FAQ](faq.md#mail-faq) covers missing headers, repeated recipients and retries.

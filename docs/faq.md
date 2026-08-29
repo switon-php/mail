@@ -1,84 +1,40 @@
 # Mail FAQ {#mail-faq}
-Short answers for message structure, SMTP configuration, and delivery failures.
 
-> **Prerequisites:** [Mail Package](README.md)
+## Why did the previous customer receive the next customer's mail? {#compose-choice}
 
-## Getting Started {#getting-started}
+`to()`, `cc()` and `bcc()` append. `get()` returns the same object. Compose a fresh message
+inside the loop for each customer. Reusing the mailer is expected.
 
-### How do I send an email? {#send-mail}
+## Why is my custom header missing? {#missing-header}
 
-Inject `Switon\Mail\MailerInterface`, call `compose()`, add recipients, and call `send()`. See [Quick Start](README.md#quick-start).
+The serializer owns addressing, `Date`, `Message-ID`, `Subject` and the main MIME headers.
+It skips reserved names regardless of case. Use `replyTo()`, `subject()` or `messageId()` for
+those fields. Use `header('X-Order-Id', '42')` for a single-line application field. Setting `x-order-id` again replaces its value and keeps the first spelling.
 
-### When should I use `MailerInterface::compose()` instead of `Message::compose()`? {#compose-choice}
+## Can I see who received a blind copy? {#bcc-headers}
 
-Use `MailerInterface::compose()` when the configured default sender is correct. Use `Switon\Mail\Message::compose()` when one message needs a different sender.
+A listener can inspect `$event->message->getBcc()`. The default event JSON includes only
+`To` addresses and the subject, plus elapsed time for result events. The SMTP message omits
+the `Bcc` header. Avoid logging the complete message when the distribution list is private.
 
-### What is required before `send()`? {#required-fields}
+## Can `send()` throw after the relay accepted the message? {#retries-and-background}
 
-`from()` and at least one recipient in `to()`, `cc()`, or `bcc()`. Subject and body are optional.
+Yes. A `MailSent` listener exception reaches the caller without triggering `MailFailed`.
+Retrying the entire send can duplicate mail. Recover the failed listener operation separately.
+A lost connection while waiting for the final SMTP reply can also leave acceptance uncertain.
 
-### Can I send only `bcc()` recipients? {#bcc-only}
+The mailer has no built-in queue or retry loop. When scheduling retries in a worker, track
+the application operation that requested the email. A fixed `Message-ID` alone cannot
+guarantee that recipients see only one copy.
 
-Yes. `bcc()` alone is valid as long as `from()` is set. The SMTP envelope still includes the recipients; the DATA section uses `To: undisclosed-recipients:;` when there are no visible `To` or `Cc`.
+## Why did a send fail before the SMTP timeout? {#burst-slowdown}
 
-### Can I send text and HTML together? {#html-and-text}
+The default pool has one connection. A second concurrent send can exhaust the one-second
+`pool_timeout` while the first is still within its ten-second SMTP `timeout`.
+Check pool contention before increasing the transfer timeout.
 
-Yes. Set both `text()` and `html()`; the serializer builds `multipart/alternative` output.
+## Why does STARTTLS fail on a TLS-enabled relay? {#encryption-error}
 
-### How do I add attachments? {#attachments}
-
-Call `attach()` with a `Switon\Mail\AttachmentInterface` value. Any attachment turns the message into `multipart/mixed` output.
-
-## Configuration {#configuration}
-
-### Where do I configure SMTP? {#where-configure}
-
-Bind `Switon\Mail\MailerInterface` in `switon.yml`. See [Configuration](README.md#configuration).
-
-### Which encryption values are valid? {#valid-encryption}
-
-`none`, `starttls`, or `ssl`.
-
-### Do I always need SMTP AUTH credentials? {#smtp-auth}
-
-No. An empty `username` skips AUTH.
-
-### How do I inspect the current option surface? {#discover-options}
-
-Run `bash bin/console config:options 'Switon\Mail\MailerInterface'`.
-
-## Delivery {#delivery}
-
-### Why do Bcc recipients not appear in the message headers? {#bcc-headers}
-
-That is the normal send path. Bcc stays in the SMTP envelope and stays out of DATA headers.
-
-### Which exception should I catch first? {#which-exception}
-
-Catch `Switon\Mail\Exception\InvalidMessageException` for message-structure problems and `Switon\Mail\Exception\DeliveryException` for SMTP failures. Leaf delivery failures include `ConfigurationException`, `ConnectionException`, `TlsException`, `AuthException`, and `ProtocolException`.
-
-### Does the package emit events around send? {#mail-events}
-
-Yes: `Switon\Mail\Event\MailSending` fires before delivery, `Switon\Mail\Event\MailSent` fires on success, and `Switon\Mail\Event\MailFailed` fires before the original exception is rethrown.
-
-## Troubleshooting {#troubleshooting}
-
-### Send fails with an encryption error {#encryption-error}
-
-Check `encryption` first, then match the port to it (typically `587/starttls` or `465/ssl`).
-
-### Why is my custom header missing? {#missing-header}
-
-Reserved SMTP header names such as `From`, `To`, `Subject`, and `MIME-Version` are skipped by the serializer.
-
-### Mail send is slow during bursts {#burst-slowdown}
-
-Increase `pool_size` before stretching `pool_timeout`.
-
-### I need retries or deferred sending. Is this package enough? {#retries-and-background}
-
-No. Keep `mail` as the SMTP layer and pair it with `queue` or `schedule`.
-
-### Why does `compose()` fail even with a configured `from`? {#compose-from}
-
-`compose()` needs a non-empty sender. A blank string still produces a message without a usable `from`, and `InvalidMessageException` is raised when `send()` runs.
+Check how the relay expects the connection to begin. `starttls` starts with SMTP and then
+requests an upgrade. `ssl` starts TLS immediately. The port and encryption mode are configured
+separately. See [configuration](README.md#configuration) for common pairings.

@@ -15,10 +15,13 @@ namespace Switon\Mail;
 interface Rfc822SerializerInterface
 {
     /**
-     * @param bool $omitBccInHeaders Use true when Bcc should stay in the SMTP envelope only.
+     * Build the headers and MIME body before SMTP dot-stuffing.
+     *
+     * @param bool $omitBccInHeaders Pass `true` for SMTP delivery. With only Bcc recipients,
+     *     the visible To header then names the undisclosed recipients group.
      */
     public function serialize(MessageInterface $message, bool $omitBccInHeaders): string;
 
-    /** Dot-stuff per RFC 5321 for SMTP DATA payload. */
+    /** Escape leading dots for a raw SMTP writer. The cURL transport already does this. */
     public function dotStuff(string $payload): string;
 }

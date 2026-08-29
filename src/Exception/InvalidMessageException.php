@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Switon\Mail\Exception;
 
 /**
- * Message is missing required fields (e.g. from, recipients) before send.
+ * A required address is missing or a message field cannot be serialized safely.
  *
  * @see \Switon\Mail\Message::getFrom()
  * @see \Switon\Mail\Mailer

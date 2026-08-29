@@ -4,28 +4,38 @@ declare(strict_types=1);
 
 namespace Switon\Mail;
 
+use Switon\Core\Attribute\AiEntry;
+
 /**
  * Application entrypoint for sending outbound mail.
  *
- * Guidance:
- * - application services should depend on this contract and keep SMTP details inside the default implementation
- * - callers can compose a pre-filled message from the configured default sender, then send it through one entrypoint
+ * Guidance: Compose with the configured sender via `compose()` and keep SMTP details inside the mailer.
+ * `send()` is synchronous. Background delivery requires a separate job in the application.
  *
  * Road-signs:
- * - MessageInterface
- * - Mailer validates and dispatches delivery
- * - Rfc822SerializerInterface
- * - ConnectionInterface
- * - InvalidMessageException / DeliveryException
+ * - message composition / recipients / attachments: Message / Address / Attachment
+ * - SMTP transport / serialization: ConnectionInterface / Rfc822SerializerInterface
+ * - delivery events: MailSending / MailSent / MailFailed
+ * - invalid message / failed delivery: InvalidMessageException / DeliveryException
+ * - background delivery via application jobs: Queued / QueueInterface
  *
- * @see \Switon\Core\Attribute\Autowired
+ * @see \Switon\Mail\Message
+ * @see \Switon\Mail\Address
+ * @see \Switon\Mail\Attachment
  * @see \Switon\Mail\Mailer
  * @see \Switon\Mail\MessageInterface
  * @see \Switon\Mail\Rfc822SerializerInterface
  * @see \Switon\Mail\ConnectionInterface
  * @see \Switon\Mail\Exception\InvalidMessageException
  * @see \Switon\Mail\Exception\DeliveryException
+ * @see \Switon\Mail\AttachmentInterface
+ * @see \Switon\Mail\Event\MailSending
+ * @see \Switon\Mail\Event\MailSent
+ * @see \Switon\Mail\Event\MailFailed
+ * @see \Switon\Queue\Attribute\Queued
+ * @see \Switon\Queue\QueueInterface
  */
+#[AiEntry('mail', 'email', 'mailer', 'smtp', 'send-mail', 'email-attachment')]
 interface MailerInterface
 {
     /**
@@ -34,10 +44,14 @@ interface MailerInterface
     public function compose(): Message;
 
     /**
-     * Sends one message using the default SMTP mailer.
+     * Submit one message synchronously. SMTP acceptance does not guarantee inbox delivery.
+     * A MailSent listener can throw after acceptance without triggering MailFailed.
+     * Avoid retrying solely because send() threw.
      *
-     * Caller contract: provide a message with <code>from</code> plus at least one recipient in
-     * <code>to</code>, <code>cc</code>, or <code>bcc</code>. Empty body is allowed.
+     * Provide a sender and at least one To, Cc or Bcc recipient. An empty body is allowed.
+     * Missing recipients fail before `MailSending`. Only a failure during preparation
+     * or submission triggers `MailFailed`. The SMTP envelope combines all three lists
+     * and deduplicates addresses case-insensitively.
      *
      * @throws \Switon\Mail\Exception\InvalidMessageException
      * @throws \Switon\Mail\Exception\DeliveryException

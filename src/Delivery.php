@@ -13,6 +13,7 @@ class Delivery
 {
     /**
      * @param list<string> $recipients
+     * @param string $payload Serialized MIME message before SMTP dot-stuffing.
      */
     public function __construct(
         public string $host,

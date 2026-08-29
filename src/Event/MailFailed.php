@@ -13,7 +13,7 @@ use Switon\Mail\MessageInterface;
 use Throwable;
 
 /**
- * Event emitted when SMTP delivery fails.
+ * The delivery attempt threw during serialization, pool acquisition or SMTP submission.
  *
  * Log category: <code>switon.mail.failed</code>
  *

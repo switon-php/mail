@@ -7,17 +7,21 @@ namespace Switon\Mail;
 /**
  * Outbound mail (headers + bodies + attachments); typically a {@see Message} instance.
  *
- * Guidance:
- * - callers usually build this through <code>MailerInterface::compose()</code> or <code>Message::compose()</code>
- * - implementations should validate sender and recipients before send; an empty body is allowed
- * - empty bodies serialize as an empty <code>text/plain</code> part by default
+ * Guidance: Build messages through `MailerInterface::compose()` or `Message::compose()`.
+ * Validate sender and recipients before delivery. An empty body is valid and
+ * serializes as an empty `text/plain` part by default.
  *
  * Road-signs:
- * - MailerInterface::send()
- * - Mailer SMTP flow
+ * - sender / recipients: AddressInterface
+ * - file attachments: AttachmentInterface
+ * - SMTP delivery: MailerInterface::send()
+ * - message encoding: Rfc822SerializerInterface
  *
  * @see \Switon\Mail\MailerInterface
  * @see \Switon\Mail\Mailer
+ * @see \Switon\Mail\AddressInterface
+ * @see \Switon\Mail\AttachmentInterface
+ * @see \Switon\Mail\Rfc822SerializerInterface
  */
 interface MessageInterface
 {

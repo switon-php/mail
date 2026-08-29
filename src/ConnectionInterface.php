@@ -32,7 +32,7 @@ interface ConnectionInterface extends OwnerAwareInterface
     public function getOwner(): MailerInterface;
 
     /**
-     * Sends one prepared SMTP payload.
+     * Submit a MIME message. The transport owns SMTP dot-stuffing.
      *
      * @throws \Switon\Mail\Exception\DeliveryException
      */

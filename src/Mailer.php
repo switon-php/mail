@@ -22,17 +22,14 @@ use function trim;
 /**
  * Default SMTP mailer for outbound mail delivery.
  *
- * Use when application code should send outbound mail through the package default SMTP flow.
- *
- * Guidance: Required services are injected via <code>#[Autowired]</code> before <code>__construct()</code>; do not add
- * <code>isset</code>/<code>null</code> checks for mandatory dependencies in this class.
+ * Guidance: serialize before borrowing a connection. After the relay accepts the
+ * message, a listener failure cannot undo submission.
  *
  * Road-signs:
- * - validate sender + recipients
  * - dispatch MailSending / MailSent / MailFailed
- * - serialize RFC 5322 + dot-stuff
+ * - RFC 5322 message: Rfc822SerializerInterface
  * - borrow Connection via PoolManagerInterface
- * - DeliveryException leaves
+ * - SMTP failures: DeliveryException
  *
  * @see \Switon\Core\Attribute\Autowired
  * @see \Switon\Mail\MailerInterface
@@ -49,19 +46,19 @@ use function trim;
  */
 class Mailer implements MailerInterface
 {
-    #[Autowired] protected EventDispatcherInterface $eventDispatcher; // @phpstan-ignore property.uninitialized
-    #[Autowired] protected ClockInterface $clock; // @phpstan-ignore property.uninitialized
-    #[Autowired] protected Rfc822SerializerInterface $serializer; // @phpstan-ignore property.uninitialized
+    #[Autowired] protected EventDispatcherInterface $eventDispatcher;
+    #[Autowired] protected ClockInterface $clock;
+    #[Autowired] protected Rfc822SerializerInterface $serializer;
     /** @var PoolManagerInterface<Mailer, ConnectionInterface> */
-    #[Autowired] protected PoolManagerInterface $poolManager; // @phpstan-ignore property.uninitialized
+    #[Autowired] protected PoolManagerInterface $poolManager;
 
     #[Autowired] protected string $host;
     #[Autowired] protected int $port = 587;
     /** @var 'none'|'starttls'|'ssl' */
     #[Autowired] protected string $encryption = 'starttls';
-    #[Autowired] protected string $username; // @phpstan-ignore property.uninitialized
-    #[Autowired] protected string $password; // @phpstan-ignore property.uninitialized
-    #[Autowired] protected string $from; // @phpstan-ignore property.uninitialized
+    #[Autowired] protected string $username;
+    #[Autowired] protected string $password;
+    #[Autowired] protected string $from;
     #[Autowired] protected ?string $from_name = null;
     #[Autowired] protected float $timeout = 10.0;
     #[Autowired] protected int $pool_size = 1;
@@ -109,14 +106,13 @@ class Mailer implements MailerInterface
     protected function deliver(MessageInterface $message): void
     {
         $payload = $this->serializer->serialize($message, true);
-
         $delivery = $this->createDelivery($message, $payload);
         $connection = $this->poolManager->guard($this, $this->pool_timeout);
         $connection->send($delivery);
     }
 
     /**
-     * Builds the immutable SMTP delivery request from the validated message and serialized payload.
+     * Builds the SMTP delivery request from the validated message and serialized payload.
      */
     protected function createDelivery(MessageInterface $message, string $payload): Delivery
     {

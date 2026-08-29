@@ -25,7 +25,7 @@ class MailSent implements JsonSerializable, SenderAwareInterface
 {
     /**
      * @param MailerInterface $sender Mailer instance that completed delivery.
-     * @param MessageInterface $message Message that was delivered successfully.
+     * @param MessageInterface $message Message accepted by the SMTP server.
      * @param float $elapsed Delivery time in seconds.
      */
     public function __construct(
