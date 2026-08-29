@@ -20,6 +20,7 @@ use function curl_init;
 use function curl_reset;
 use function curl_setopt_array;
 use function defined;
+use function filter_var;
 use function in_array;
 use function max;
 use function round;
@@ -86,11 +87,7 @@ class Connection implements ConnectionInterface
             $options[CURLOPT_PASSWORD] = $request->password;
         }
 
-        if ($request->encryption === Encryption::StartTls) {
-            $options[CURLOPT_USE_SSL] = CURLUSESSL_ALL;
-            $options[CURLOPT_SSL_VERIFYPEER] = true;
-            $options[CURLOPT_SSL_VERIFYHOST] = 2;
-        } elseif ($request->encryption === Encryption::Ssl) {
+        if ($request->encryption !== Encryption::None) {
             $options[CURLOPT_USE_SSL] = CURLUSESSL_ALL;
             $options[CURLOPT_SSL_VERIFYPEER] = true;
             $options[CURLOPT_SSL_VERIFYHOST] = 2;
@@ -98,15 +95,21 @@ class Connection implements ConnectionInterface
             $options[CURLOPT_USE_SSL] = CURLUSESSL_NONE;
         }
 
-        curl_setopt_array($handle, $options);
+        try {
+            if (!curl_setopt_array($handle, $options)) {
+                ConnectionException::raise('SMTP curl options could not be applied.');
+            }
+            if (curl_exec($handle) === false) {
+                $this->mapFailure($handle, $request);
+            }
 
-        if (curl_exec($handle) === false) {
-            $this->mapFailure($handle, $request);
-        }
-
-        $responseCode = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        if ($responseCode >= 400) {
-            $this->raiseFromResponseCode($responseCode, $request, curl_error($handle));
+            $responseCode = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+            if ($responseCode >= 400) {
+                $this->raiseFromResponseCode($responseCode, $request, curl_error($handle));
+            }
+        } finally {
+            // A pooled handle can retain the read callback even after curl_reset().
+            $payload = '';
         }
     }
 
@@ -136,7 +139,12 @@ class Connection implements ConnectionInterface
     {
         $scheme = $request->encryption === Encryption::Ssl ? 'smtps' : 'smtp';
 
-        return sprintf('%s://%s:%d', $scheme, $request->host, $request->port);
+        $host = $request->host;
+        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $host = '[' . $host . ']';
+        }
+
+        return sprintf('%s://%s:%d', $scheme, $host, $request->port);
     }
 
     /**
@@ -200,8 +208,10 @@ class Connection implements ConnectionInterface
     {
         return in_array($errno, $this->definedCurlCodes([
             'CURLE_USE_SSL_FAILED',
+            'CURLE_FTP_SSL_FAILED',
             'CURLE_SSL_CONNECT_ERROR',
             'CURLE_PEER_FAILED_VERIFICATION',
+            'CURLE_SSL_CACERT',
             'CURLE_SSL_CERTPROBLEM',
             'CURLE_SSL_CIPHER',
             'CURLE_SSL_CACERT_BADFILE',

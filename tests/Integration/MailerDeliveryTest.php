@@ -10,7 +10,7 @@ use Switon\Mail\Event\MailFailed;
 use Switon\Mail\Event\MailSending;
 use Switon\Mail\Event\MailSent;
 use Switon\Mail\Exception\ConnectionException;
-use Switon\Mail\Exception\DeliveryException;
+use Switon\Mail\Exception\TlsException;
 use Switon\Mail\Mailer;
 use Switon\Mail\Message;
 use Switon\Mail\Rfc822Serializer;
@@ -167,7 +167,7 @@ class MailerDeliveryTest extends TestCase
         return ['mailer' => $mailer, 'pool' => $poolManager, 'events' => $eventDispatcher];
     }
 
-    public function testStartTlsNotAdvertisedRaisesDeliveryException(): void
+    public function testStartTlsNotAdvertisedRaisesTlsException(): void
     {
         [$proc, $port, $pipes] = $this->startFakeSmtpServer([
             'FAKE_SMTP_MODE' => 'starttls_missing',
@@ -182,7 +182,7 @@ class MailerDeliveryTest extends TestCase
             ->get();
 
         try {
-            $this->expectException(DeliveryException::class);
+            $this->expectException(TlsException::class);
             $state = $this->makeMailer($port, '', '', null, 'starttls');
             $state['mailer']->send($message);
         } finally {
