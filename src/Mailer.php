@@ -15,6 +15,7 @@ use Switon\Mail\Exception\InvalidMessageException;
 use Switon\Pooling\PoolManagerInterface;
 use Throwable;
 
+use function strpbrk;
 use function strtolower;
 use function trim;
 
@@ -134,7 +135,7 @@ class Mailer implements MailerInterface
             username: $this->username,
             password: $this->password,
             timeout: $this->timeout,
-            from: $message->getFrom()->getEmail(),
+            from: trim($message->getFrom()->getEmail(), " \t"),
             recipients: $this->allRecipients($message),
             payload: $payload,
         );
@@ -151,8 +152,12 @@ class Mailer implements MailerInterface
         $out = [];
         foreach ([$message->getTo(), $message->getCc(), $message->getBcc()] as $list) {
             foreach ($list as $address) {
-                $email = $address->getEmail();
-                $normalized = strtolower(trim($email));
+                $email = trim($address->getEmail(), " \t");
+                // Bcc addresses never pass through visible header formatting.
+                if ($email === '' || strpbrk($email, "\r\n\0") !== false) {
+                    InvalidMessageException::raise('Invalid SMTP recipient address.');
+                }
+                $normalized = strtolower($email);
                 if (!isset($seen[$normalized])) {
                     $seen[$normalized] = true;
                     $out[] = $email;

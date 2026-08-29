@@ -51,6 +51,19 @@ class MailerTest extends TestCase
         $this->assertSame($message, $mailer->lastDelivered);
     }
 
+    public function testInvalidBccFailsBeforeBorrowingAConnection(): void
+    {
+        $state = $this->makeMailer([]);
+        $message = $state['mailer']->compose()->bcc(new Address("hidden@example.com\r\nextra"));
+
+        $this->expectException(InvalidMessageException::class);
+        try {
+            $state['mailer']->send($message);
+        } finally {
+            self::assertSame([], $state['pool']->acquireCalls);
+        }
+    }
+
     public function testSendAllowsCcOnly(): void
     {
         $mailer = $this->makeProbeMailer();
@@ -172,6 +185,22 @@ class MailerTest extends TestCase
         $connection = $state['pool']->resources[spl_object_id($state['mailer']) . ':' . $type];
         $this->assertInstanceOf(SpyConnection::class, $connection);
         $this->assertSame(['Mark@example.com', 'other@example.com'], $connection->lastRequest->recipients);
+    }
+
+    public function testEnvelopeTrimsMailboxesWithoutChangingTheFirstSpelling(): void
+    {
+        $connection = new SpyConnection();
+        $mailer = $this->makeMailer([], $connection)['mailer'];
+        $message = $mailer->compose()
+            ->from(new Address(' sender@example.com '))
+            ->to(new Address(" Ada@example.com\t"))
+            ->cc(new Address('ada@example.com'))
+            ->bcc(new Address(' archive@example.com '));
+
+        $mailer->send($message);
+
+        $this->assertSame('sender@example.com', $connection->lastRequest->from);
+        $this->assertSame(['Ada@example.com', 'archive@example.com'], $connection->lastRequest->recipients);
     }
 
     public function testComposePrefillsConfiguredFromAddress(): void
