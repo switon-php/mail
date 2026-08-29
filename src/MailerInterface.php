@@ -17,7 +17,7 @@ use Switon\Core\Attribute\AiEntry;
  * - SMTP transport / serialization: ConnectionInterface / Rfc822SerializerInterface
  * - delivery events: MailSending / MailSent / MailFailed
  * - invalid message / failed delivery: InvalidMessageException / DeliveryException
- * - background delivery via application jobs: Queued / QueueInterface
+ * - background email jobs: Queued / QueueInterface (switon/queue)
  *
  * @see \Switon\Mail\Message
  * @see \Switon\Mail\Address
